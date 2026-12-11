@@ -63,12 +63,14 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude/succ.settings.json`, a launch profile that leaves your normal Claude Code alone (or optionally your `settings.json`) | that file | `claude --settings ~/.claude/succ.settings.json` |
 | Codex | `[model_providers.succ]` in `~/.codex/config.toml`, plus `~/.codex/succ-models.json` | `config.toml` | `codex -c model_provider=succ -c model_catalog_json=… --model <id>` |
-| OpenCode | `provider.succ` in `opencode.json` | OpenCode's `auth.json` | `opencode --model succ/<id>` |
+| OpenCode V2 | `providers.succ` in `opencode.json` | OpenCode's `auth.json` | `opencode --model succ/<id>` |
 | Oh My Pi | `providers.succ` in `~/.omp/agent/models.yml` | that file | `omp --model succ/<id>` |
 | Pi | `providers.succ` in `~/.pi/agent/models.json` | that file | `pi --provider succ --model <id>` |
 | Claude Desktop | nothing; it prints the four in-app steps | the app | n/a |
 
 Your default models, other providers, logins, permissions, budgets and the account's ZDR setting stay as they are.
+
+OpenCode setup targets the [V2 custom provider format](https://opencode.ai/docs/providers/#custom). It replaces an old succ block, keeps existing model costs and uses the live reasoning levels. If it detects OpenCode 1 or finds two conflicting succ definitions, it leaves the OpenCode files alone.
 
 ## Guarantees
 
@@ -99,7 +101,7 @@ node --test tests/*.test.mjs   # unit tests, full interactive flow, guarantees
 node tools/record-demo.mjs     # re-record assets/demo.svg against a local mock API
 ```
 
-The generated configs were checked against OpenCode 1.17.13, Oh My Pi 18.18.1 and Codex 0.154.0: each lists the succ models. That check loaded the configs but sent no prompt, so inference, streaming and tool calls are not covered.
+The generated configs were checked against Oh My Pi 18.18.1 and Codex 0.154.0: each lists the succ models. That check loaded the configs but sent no prompt, so inference, streaming and tool calls are not covered.
 
 ## License
 

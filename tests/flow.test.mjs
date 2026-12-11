@@ -8,14 +8,14 @@ import { Prompter, runSetup, main, Cancelled } from '../skills/succ-ai/scripts/s
 import { startMockServer, TEST_KEY } from '../tools/mock-server.mjs'
 import { fakeTerminal, tempHome, put, KEYS, stripAnsi } from './helpers.mjs'
 
-const versions = { claude: '2.1.319', codex: '0.154.0', opencode: '1.17.13', omp: '18.18.1', pi: '0.83.0', 'claude-app': null }
+const versions = { claude: '2.1.319', codex: '0.154.0', opencode: '2.5.1', omp: '18.18.1', pi: '0.83.0', 'claude-app': null }
 const detect = async () => versions
 const codexInstructions = async () => ({ base_instructions: 'native instructions' })
 const read = file => fs.readFileSync(file, 'utf8')
 const typed = text => [...text]
 
 function seedHome(home) {
-  put(path.join(home, '.config/opencode/opencode.json'), JSON.stringify({ model: 'anthropic/claude', provider: { other: { name: 'Other' } } }, null, 2))
+  put(path.join(home, '.config/opencode/opencode.json'), JSON.stringify({ model: 'anthropic/claude', providers: { other: { name: 'Other' } } }, null, 2))
   put(path.join(home, '.claude/settings.json'), JSON.stringify({ theme: 'dark', permissions: { allow: ['Bash(ls)'] } }, null, 2))
   put(path.join(home, '.omp/agent/models.yml'), 'providers:\n    local:\n        baseUrl: http://localhost:1234/v1\n')
   put(path.join(home, '.codex/config.toml'), 'model = "gpt-5"\n\n[model_providers.other]\nname = "Other"\n')
@@ -81,8 +81,9 @@ test('full interactive setup writes approved files only and never leaks the key'
     // OpenCode: first model deselected; defaults and other provider kept; key in auth.json only.
     const opencode = JSON.parse(read(path.join(home, '.config/opencode/opencode.json')))
     assert.equal(opencode.model, 'anthropic/claude')
-    assert.deepEqual(opencode.provider.other, { name: 'Other' })
-    assert.ok(!('succ-apex' in opencode.provider.succ.models))
+    assert.deepEqual(opencode.providers.other, { name: 'Other' })
+    assert.equal(opencode.providers.succ.settings.baseURL, `${server.origin}/v1`)
+    assert.ok(!('succ-apex' in opencode.providers.succ.models))
     assert.ok(!read(path.join(home, '.config/opencode/opencode.json')).includes(TEST_KEY))
     assert.deepEqual(JSON.parse(read(path.join(home, '.local/share/opencode/auth.json'))).succ, { type: 'api', key: TEST_KEY })
 
@@ -157,9 +158,25 @@ test('without a key only OpenCode is configured; declining the plan writes nothi
     const result = await runSetup({ ui, origin: server.origin, env: {}, home, detect, codexInstructions })
     assert.equal(result.applied, false)
     assert.deepEqual(result.skipped.map(([client]) => client.id), ['claude', 'codex', 'omp', 'pi'])
-    assert.match(terminal.text, /run \/connect, choose Other, enter succ/)
+    assert.match(terminal.text, /run \/connect, select succ/)
     assert.deepEqual(fs.readdirSync(home), [])
     assert.ok(server.requests.every(request => !request.authorized))
+  } finally {
+    await server.close()
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('detected OpenCode 1 is skipped rather than overwriting its working provider with V2', async () => {
+  const server = await startMockServer()
+  const home = tempHome()
+  const terminal = fakeTerminal([[/Which tools/, [KEYS.enter]]])
+  const ui = new Prompter({ input: terminal.input, output: terminal.output, color: false })
+  ui.onPrompt = terminal.answer
+  try {
+    const result = await runSetup({ ui, origin: server.origin, env: {}, home, detect: async () => ({ opencode: '1.17.13' }) })
+    assert.match(result.skipped[0][1], /OpenCode V2 is required/)
+    assert.deepEqual(fs.readdirSync(home), [])
   } finally {
     await server.close()
     fs.rmSync(home, { recursive: true, force: true })

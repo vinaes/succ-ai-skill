@@ -199,25 +199,34 @@ export const CLIENTS = [
   { id: 'claude-app', name: 'Claude Desktop', protocol: 'messages', command: null },
 ]
 
-const VARIANT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+function opencodeModel(model) {
+  const toggle = model.reasoning_efforts.includes('none')
+  const effort = toggle ? model.reasoning_efforts.filter(level => level !== 'none') : model.reasoning_efforts
+  return {
+    name: model.name,
+    capabilities: {
+      input: model.vision ? ['text', 'image'] : ['text'],
+      output: ['text'],
+      tools: model.tools,
+      reasoning: {
+        supported: model.thinking,
+        ...(toggle && { toggle }),
+        ...(effort.length > 0 && { effort }),
+      },
+    },
+    limit: { context: model.context_window, output: model.max_output_tokens },
+    body: { parallel_tool_calls: model.parallel_tool_calls === true },
+  }
+}
 
 export function opencodeProvider(models, origin) {
   return {
-    npm: '@ai-sdk/openai-compatible',
     name: 'succ.ai',
-    options: { baseURL: `${origin}/v1` },
-    models: Object.fromEntries(models.map(model => [model.id, {
-      name: model.name,
-      reasoning: model.thinking,
-      modalities: { input: model.vision ? ['text', 'image'] : ['text'], output: ['text'] },
-      limit: { context: model.context_window, output: model.max_output_tokens },
-      options: { parallel_tool_calls: model.parallel_tool_calls },
-      variants: Object.fromEntries([...new Set([...VARIANT_LEVELS, ...model.reasoning_efforts])].map(level => [
-        level,
-        model.reasoning_efforts.includes(level) ? { reasoningEffort: level } : { disabled: true },
-      ])),
-    }])),
+    package: '@opencode/ai/providers/openai-compatible',
+    settings: { baseURL: `${origin}/v1` },
+    models: Object.fromEntries(models.map(model => [model.id, opencodeModel(model)])),
   }
 }
 
@@ -390,16 +399,36 @@ function parseJSONObject(text, label) {
 export function mergeOpencodeConfig(text, provider) {
   const config = parseJSONObject(text, 'The OpenCode config')
   if (text === null || text === undefined) config.$schema = 'https://opencode.ai/config.json'
-  if (config.provider !== undefined && !isObject(config.provider)) throw new SetupError('The OpenCode config has an unexpected "provider" value.')
-  const existing = isObject(config.provider?.succ) ? config.provider.succ : {}
+  for (const field of ['providers', 'provider']) {
+    const group = config[field]
+    if (group !== undefined && (!isObject(group) || (group.succ !== undefined && !isObject(group.succ)))) {
+      throw new SetupError(`The OpenCode config has an unexpected "${field}" or "${field}.succ" value.`)
+    }
+  }
+  if (config.providers?.succ && config.provider?.succ) throw new SetupError('Two OpenCode succ definitions found. Reconcile them before running setup.')
+  const existing = config.providers?.succ ?? config.provider?.succ ?? {}
+  if (config.provider?.succ) {
+    delete config.provider.succ
+    if (!Object.keys(config.provider).length) delete config.provider
+  }
   const existingModels = isObject(existing.models) ? existing.models : {}
   const models = {}
   for (const [id, row] of Object.entries(provider.models)) {
     const previous = isObject(existingModels[id]) ? existingModels[id] : {}
-    models[id] = { ...previous, ...row, options: { ...(isObject(previous.options) ? previous.options : {}), ...row.options } }
+    // V1 used an object of effort overrides. V2 arrays are user-defined variants.
+    const { options, modalities, reasoning, tools, variants, ...saved } = previous
+    models[id] = {
+      ...saved, ...row,
+      capabilities: { ...saved.capabilities, ...row.capabilities },
+      limit: { ...saved.limit, ...row.limit },
+      body: { ...options, ...saved.body, ...row.body },
+    }
+    if (Array.isArray(variants)) models[id].variants = variants
   }
-  const options = { ...(isObject(existing.options) ? existing.options : {}), ...provider.options }
-  config.provider = { ...config.provider, succ: { ...existing, ...provider, options, models } }
+  const { npm, options, ...saved } = existing
+  const settings = { ...options, ...saved.settings, ...provider.settings }
+  config.providers ??= {}
+  config.providers.succ = { ...saved, ...provider, settings, models }
   return { text: pretty(config), removed: Object.keys(existingModels).filter(id => !(id in provider.models)) }
 }
 
@@ -919,7 +948,7 @@ function planClient(client, { models, choice, key, origin, paths, inherited, env
       const authText = readText(paths.auth)
       files.push({ path: paths.auth, content: mergeOpencodeAuth(authText, key), secret: true, dir: paths.authDir, what: 'credential "succ" · key', expected: authText })
     } else {
-      notes.push('No key saved. In OpenCode run /connect, choose Other, enter succ, then paste your key.')
+      notes.push('No key saved. In OpenCode run /connect, select succ, then enter your key at the private prompt.')
     }
     if (env.OPENCODE_CONFIG_CONTENT || env.OPENCODE_CONFIG_DIR) notes.push('Another OpenCode config layer is active (OPENCODE_CONFIG_CONTENT or OPENCODE_CONFIG_DIR) and may override this file.')
     start = `opencode --model succ/${choice.defaultId}`
@@ -973,7 +1002,15 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
   }))
   const initial = CLIENTS.map((client, index) => (client.id !== 'claude-app' && versions[client.id] ? index : -1)).filter(index => index >= 0)
   const selectedIds = await ui.choose('Which tools should use succ.ai?', clientOptions, { multi: true, initial })
-  const selected = CLIENTS.filter(client => selectedIds.includes(client.id))
+  const skipped = []
+  const selected = CLIENTS.filter(client => {
+    if (!selectedIds.includes(client.id)) return false
+    if (client.id === 'opencode' && versions.opencode?.startsWith('1.')) {
+      skipped.push([client, 'OpenCode V2 is required. The OpenCode 1 configuration was not changed.'])
+      return false
+    }
+    return true
+  })
 
   let publicList = parseModelList(await getJSON(origin, '/api/models'))
   ui.line(`${c.green('✔')} Public catalog  ${c.gray(`${publicList.models.length} text models${publicList.revision ? ` · revision ${publicList.revision}` : ''}`)}`)
@@ -1009,7 +1046,6 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
   }
 
   const choices = {}
-  const skipped = []
   for (const client of selected) {
     if (client.id === 'claude-app') continue
     if (!key && client.id !== 'opencode') {

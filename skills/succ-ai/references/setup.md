@@ -32,7 +32,7 @@ They run it in their own terminal: PowerShell or Windows Terminal on Windows, an
 | --- | --- | --- | --- |
 | Claude Code | Default: a launch profile `~/.claude/succ.settings.json`, which leaves normal Claude Code untouched. Optional: env and model picker entries in `~/.claude/settings.json` | that file | `claude --settings <file> --model <id>` |
 | Codex | `[model_providers.succ]` in `~/.codex/config.toml`, plus the catalog `~/.codex/succ-models.json` | `config.toml` | `codex -c model_provider=succ -c model_catalog_json=<file> -c web_search=disabled --model <id>` |
-| OpenCode | `provider.succ` in `~/.config/opencode/opencode.json` | `~/.local/share/opencode/auth.json` | `opencode --model succ/<id>` |
+| OpenCode V2 | `providers.succ` in `~/.config/opencode/opencode.json` | `~/.local/share/opencode/auth.json` | `opencode --model succ/<id>` |
 | Oh My Pi | `providers.succ` in `~/.omp/agent/models.yml` | that file | `omp --model succ/<id>` |
 | Pi | `providers.succ` in `~/.pi/agent/models.json` | that file | `pi --provider succ --model <id>` |
 | Claude Desktop | nothing; prints the in-app steps | the app's own field | n/a |
@@ -44,6 +44,7 @@ It refuses, and changes nothing, when it cannot edit a file safely:
 - inline YAML or TOML for the succ provider
 - a linked or foreign-owned file
 - a second Claude key (`apiKeyHelper` or `ANTHROPIC_API_KEY`)
+- a detected OpenCode 1 installation or conflicting succ entries in both `provider` and `providers`
 - Oh My Pi profiles or a legacy `models.json`
 
 For a refused tool, use section 3. Afterwards, ask the user to paste the summary, which never contains the key, and report from it.
