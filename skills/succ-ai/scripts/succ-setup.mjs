@@ -82,6 +82,7 @@ export function normalizeModel(row) {
     name,
     available: row.available === true,
     messages_available: row.messages_available === true,
+    claude_desktop_alias: row.claude_desktop_alias === null || typeof row.claude_desktop_alias === 'string' && MODEL_ID.test(row.claude_desktop_alias) ? row.claude_desktop_alias : undefined,
     responses_available: row.responses_available === true,
     context_window: row.context_window,
     max_output_tokens: row.max_output_tokens,
@@ -199,53 +200,88 @@ export const CLIENTS = [
   { id: 'claude-app', name: 'Claude Desktop', protocol: 'messages', command: null },
 ]
 
-const VARIANT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
-export function opencodeProvider(models, origin) {
+function opencodeModel(model, cost) {
+  const toggle = model.reasoning_efforts.includes('none')
+  const effort = toggle ? model.reasoning_efforts.filter(level => level !== 'none') : model.reasoning_efforts
   return {
-    npm: '@ai-sdk/openai-compatible',
-    name: 'succ.ai',
-    options: { baseURL: `${origin}/v1` },
-    models: Object.fromEntries(models.map(model => [model.id, {
-      name: model.name,
-      reasoning: model.thinking,
-      modalities: { input: model.vision ? ['text', 'image'] : ['text'], output: ['text'] },
-      limit: { context: model.context_window, output: model.max_output_tokens },
-      options: { parallel_tool_calls: model.parallel_tool_calls },
-      variants: Object.fromEntries([...new Set([...VARIANT_LEVELS, ...model.reasoning_efforts])].map(level => [
-        level,
-        model.reasoning_efforts.includes(level) ? { reasoningEffort: level } : { disabled: true },
-      ])),
-    }])),
+    name: model.name,
+    capabilities: {
+      input: model.vision ? ['text', 'image'] : ['text'],
+      output: ['text'],
+      tools: model.tools,
+      reasoning: {
+        supported: model.thinking,
+        ...(toggle && { toggle }),
+        ...(effort.length > 0 && { effort }),
+      },
+    },
+    limit: { context: model.context_window, output: model.max_output_tokens },
+    body: { parallel_tool_calls: model.parallel_tool_calls === true },
+    ...(cost && { cost: { input: cost.input, output: cost.output, cache: { read: cost.cacheRead, write: cost.cacheWrite } } }),
   }
 }
 
-export function piProvider(models, origin, key) {
+export function opencodeProvider(models, origin, costs) {
+  return {
+    name: 'succ.ai',
+    package: '@opencode/ai/providers/openai-compatible',
+    settings: { baseURL: `${origin}/v1` },
+    models: Object.fromEntries(models.map(model => [model.id, opencodeModel(model, costs?.get(model.id))])),
+  }
+}
+
+export function piProvider(models, origin, key, costs) {
   return {
     baseUrl: `${origin}/v1`,
     api: 'openai-completions',
     apiKey: key,
     authHeader: true,
     compat: { supportsStore: false, maxTokensField: 'max_tokens' },
-    models: models.map(model => ({
-      id: model.id,
-      name: model.name,
-      reasoning: model.thinking,
-      input: model.vision ? ['text', 'image'] : ['text'],
-      contextWindow: model.context_window,
-      maxTokens: model.max_output_tokens,
-      thinkingLevelMap: Object.fromEntries(THINKING_LEVELS.map(level => {
-        const effort = level === 'off' ? 'none' : level
-        return [level, model.reasoning_efforts.includes(effort) ? effort : null]
-      })),
-      compat: { supportsReasoningEffort: model.reasoning_efforts.length > 0 },
-    })),
+    models: models.map(model => {
+      const cost = costs?.get(model.id)
+      return {
+        id: model.id,
+        name: model.name,
+        reasoning: model.thinking,
+        input: model.vision ? ['text', 'image'] : ['text'],
+        contextWindow: model.context_window,
+        maxTokens: model.max_output_tokens,
+        thinkingLevelMap: Object.fromEntries(THINKING_LEVELS.map(level => {
+          const effort = level === 'off' ? 'none' : level
+          return [level, model.reasoning_efforts.includes(effort) ? effort : null]
+        })),
+        compat: { supportsReasoningEffort: model.reasoning_efforts.length > 0 },
+        ...(cost && { cost }),
+      }
+    }),
   }
 }
 
+async function fetchStandardCosts(origin, now) {
+  const costs = new Map()
+  let prices
+  try {
+    prices = await getJSON(origin, '/api/model-pricing?privacy=standard')
+  } catch (error) {
+    if (!(error instanceof SetupError)) throw error
+    return costs
+  }
+  if (prices.available !== true || prices.privacy_mode !== 'standard' || !Array.isArray(prices.models)) return costs
+  const cutoff = now().getTime()
+  for (const row of prices.models) {
+    if (!row || typeof row.id !== 'string' || !(Date.parse(row.expires_at) > cutoff)) continue
+    const { input_max, output_max, cached_max, cache_write_max = '0' } = row
+    const values = [input_max, output_max, cached_max, cache_write_max]
+    if (!values.every(value => typeof value === 'string' && /^\d+(\.\d{1,9})?$/.test(value) && Number.isFinite(Number(value)))) continue
+    costs.set(row.id, { input: Number(input_max), output: Number(output_max), cacheRead: Number(cached_max), cacheWrite: Number(cache_write_max) })
+  }
+  return costs
+}
+
 /** The `succ:` provider block for Oh My Pi models.yml, at indent 0. */
-export function ompProviderBlock(models, origin, key) {
+export function ompProviderBlock(models, origin, key, costs) {
   const quote = JSON.stringify
   const lines = [
     'succ:',
@@ -272,6 +308,8 @@ export function ompProviderBlock(models, origin, key) {
       `      contextWindow: ${model.context_window}`,
       `      maxTokens: ${model.max_output_tokens}`,
     )
+    const cost = costs?.get(model.id)
+    if (cost) lines.push(`      cost: ${quote(cost)}`)
     if (efforts.length) {
       lines.push('      thinking:', '        mode: effort', `        efforts: ${quote(efforts)}`, '        requiresEffort: true')
       if (model.reasoning_efforts.includes('none')) lines.push('        effortMap: {minimal: none}')
@@ -286,10 +324,14 @@ export function claudeEnv(origin, key) {
   return { ANTHROPIC_BASE_URL: origin, ANTHROPIC_AUTH_TOKEN: key, CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1', ENABLE_TOOL_SEARCH: 'false' }
 }
 
-const pickerOption = model => ({ model: model.id, label: `${model.name} / ${model.id}` })
+const priceLabel = cost => cost ? `Std est. $${cost.input} in / $${cost.output} out per 1M` : null
+const pickerOption = (model, costs) => {
+  const price = priceLabel(costs?.get(model.id))
+  return { model: model.id, label: `${model.name} / ${model.id}${price ? ` · ${price}` : ''}` }
+}
 
 /** Settings for `claude --settings <file>`: succ only for that launch, the user's normal Claude Code stays untouched. */
-export function claudeLaunchSettings(models, defaultId, origin, key) {
+export function claudeLaunchSettings(models, defaultId, origin, key, costs) {
   return {
     env: {
       ...claudeEnv(origin, key),
@@ -298,7 +340,7 @@ export function claudeLaunchSettings(models, defaultId, origin, key) {
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(Math.min(...models.map(model => model.context_window))),
     },
     availableModels: models.map(model => model.id),
-    modelPicker: { replaceBuiltInOptions: true, options: models.map(pickerOption) },
+    modelPicker: { replaceBuiltInOptions: true, options: models.map(model => pickerOption(model, costs)) },
   }
 }
 
@@ -325,11 +367,11 @@ export function codexProviderTable(origin, key) {
   ]
 }
 
-export function codexCatalogRows(models) {
+export function codexCatalogRows(models, costs) {
   return models.map((model, priority) => ({
     slug: model.id,
     display_name: model.name,
-    description: null,
+    description: priceLabel(costs?.get(model.id)),
     default_reasoning_level: null,
     supported_reasoning_levels: model.reasoning_efforts.map(effort => ({ effort, description: effort })),
     shell_type: 'unified_exec',
@@ -341,7 +383,7 @@ export function codexCatalogRows(models) {
     supports_reasoning_summary_parameter: false,
     support_verbosity: false,
     default_verbosity: null,
-    apply_patch_tool_type: 'freeform',
+    ...(model.id === 'succ-apex' ? { apply_patch_tool_type: null, tool_mode: null } : { apply_patch_tool_type: 'freeform' }),
     truncation_policy: { mode: 'tokens', limit: model.context_window },
     context_window: model.context_window,
     max_context_window: model.context_window,
@@ -390,16 +432,40 @@ function parseJSONObject(text, label) {
 export function mergeOpencodeConfig(text, provider) {
   const config = parseJSONObject(text, 'The OpenCode config')
   if (text === null || text === undefined) config.$schema = 'https://opencode.ai/config.json'
-  if (config.provider !== undefined && !isObject(config.provider)) throw new SetupError('The OpenCode config has an unexpected "provider" value.')
-  const existing = isObject(config.provider?.succ) ? config.provider.succ : {}
+  for (const field of ['providers', 'provider']) {
+    const group = config[field]
+    if (group !== undefined && (!isObject(group) || (group.succ !== undefined && !isObject(group.succ)))) {
+      throw new SetupError(`The OpenCode config has an unexpected "${field}" or "${field}.succ" value.`)
+    }
+  }
+  if (config.providers?.succ && config.provider?.succ) throw new SetupError('Two OpenCode succ definitions found. Reconcile them before running setup.')
+  const existing = config.providers?.succ ?? config.provider?.succ ?? {}
+  if (config.provider?.succ) {
+    delete config.provider.succ
+    if (!Object.keys(config.provider).length) delete config.provider
+  }
   const existingModels = isObject(existing.models) ? existing.models : {}
   const models = {}
   for (const [id, row] of Object.entries(provider.models)) {
     const previous = isObject(existingModels[id]) ? existingModels[id] : {}
-    models[id] = { ...previous, ...row, options: { ...(isObject(previous.options) ? previous.options : {}), ...row.options } }
+    // V1 used an object of effort overrides. V2 arrays are user-defined variants.
+    const { options, modalities, reasoning, tools, variants, ...saved } = previous
+    models[id] = {
+      ...saved, ...row,
+      capabilities: { ...saved.capabilities, ...row.capabilities },
+      limit: { ...saved.limit, ...row.limit },
+      body: { ...options, ...saved.body, ...row.body },
+    }
+    if (!row.cost && isObject(saved.cost) && ('cache_read' in saved.cost || 'cache_write' in saved.cost)) {
+      const { cache_read, cache_write, ...cost } = saved.cost
+      models[id].cost = { ...cost, cache: { read: cache_read, write: cache_write, ...cost.cache } }
+    }
+    if (Array.isArray(variants)) models[id].variants = variants
   }
-  const options = { ...(isObject(existing.options) ? existing.options : {}), ...provider.options }
-  config.provider = { ...config.provider, succ: { ...existing, ...provider, options, models } }
+  const { npm, options, ...saved } = existing
+  const settings = { ...options, ...saved.settings, ...provider.settings }
+  config.providers ??= {}
+  config.providers.succ = { ...saved, ...provider, settings, models }
   return { text: pretty(config), removed: Object.keys(existingModels).filter(id => !(id in provider.models)) }
 }
 
@@ -458,7 +524,7 @@ export function mergeOmpModels(text, block) {
   return { text: lines.join(eol), replaced: true }
 }
 
-export function mergeClaudeSettings(text, origin, key, models) {
+export function mergeClaudeSettings(text, origin, key, models, costs) {
   const settings = parseJSONObject(text, 'Claude Code settings.json')
   if (settings.env !== undefined && !isObject(settings.env)) throw new SetupError('Claude Code settings.json has an unexpected "env" value.')
   if (settings.modelPicker !== undefined && !isObject(settings.modelPicker)) throw new SetupError('Claude Code settings.json has an unexpected "modelPicker" value.')
@@ -467,7 +533,7 @@ export function mergeClaudeSettings(text, origin, key, models) {
   settings.env = { ...settings.env, ...claudeEnv(origin, key) }
   const picker = isObject(settings.modelPicker) ? settings.modelPicker : {}
   const kept = (Array.isArray(picker.options) ? picker.options : []).filter(option => !(isObject(option) && typeof option.model === 'string' && option.model.startsWith('succ-')))
-  settings.modelPicker = { ...picker, options: [...kept, ...models.map(pickerOption)] }
+  settings.modelPicker = { ...picker, options: [...kept, ...models.map(model => pickerOption(model, costs))] }
   return pretty(settings)
 }
 
@@ -883,7 +949,7 @@ export class Prompter {
 
 // ---------------------------------------------------------------- setup flow
 
-function planClient(client, { models, choice, key, origin, paths, inherited, env }) {
+function planClient(client, { models, choice, key, origin, paths, inherited, env, costs }) {
   const files = []
   const notes = []
   let start = null
@@ -894,11 +960,11 @@ function planClient(client, { models, choice, key, origin, paths, inherited, env
     if (conflicts.length) throw new SetupError(`Claude Code settings.json already sets ${conflicts.join(' and ')}. Two keys would conflict; remove it or follow ${GUIDE}#claude-cli.`)
     if (env.ANTHROPIC_API_KEY) notes.push('ANTHROPIC_API_KEY is set in this shell and may override the succ key. Unset it before starting.')
     if (choice.mode === 'launch') {
-      files.push({ path: paths.launch, content: pretty(claudeLaunchSettings(models, choice.defaultId, origin, key)), secret: true, what: `launch profile · ${models.length} models · key` })
+      files.push({ path: paths.launch, content: pretty(claudeLaunchSettings(models, choice.defaultId, origin, key, costs)), secret: true, what: `launch profile · ${models.length} models · key` })
       start = `claude --settings ${shellArg(paths.launch)} --model ${choice.defaultId}`
       if (models.length > 1) notes.push(`Context limit set to the smallest selected window (${formatTokens(Math.min(...models.map(model => model.context_window)))}).`)
     } else {
-      files.push({ path: paths.settings, content: mergeClaudeSettings(settingsText, origin, key, models), secret: true, what: `env + model picker · ${models.length} models · key`, expected: settingsText })
+      files.push({ path: paths.settings, content: mergeClaudeSettings(settingsText, origin, key, models, costs), secret: true, what: `env + model picker · ${models.length} models · key`, expected: settingsText })
       start = 'claude   (then /model)'
       notes.push('Every Claude Code session now uses succ.ai until you remove the env entries.')
     }
@@ -907,45 +973,73 @@ function planClient(client, { models, choice, key, origin, paths, inherited, env
     const configText = readText(paths.config)
     const catalogText = readText(paths.catalog)
     files.push({ path: paths.config, content: mergeCodexConfig(configText, codexProviderTable(origin, key)).text, secret: true, what: 'provider "succ" · key', expected: configText })
-    files.push({ path: paths.catalog, content: mergeCodexCatalog(catalogText, codexCatalogRows(models), inherited), secret: false, what: `model catalog · ${models.length} models`, expected: catalogText })
-    start = `codex ${codexOverrides(paths.catalog)} -c web_search=disabled --model ${choice.defaultId}`
+    files.push({ path: paths.catalog, content: mergeCodexCatalog(catalogText, codexCatalogRows(models, costs), inherited), secret: false, what: `model catalog · ${models.length} models`, expected: catalogText })
+    const apexShell = choice.defaultId === 'succ-apex' ? ' --disable deferred_tool_world_state --disable multi_agent --disable goals' : ''
+    start = `codex ${codexOverrides(paths.catalog)} -c web_search=disabled${apexShell} --model ${choice.defaultId}`
     notes.push('Default Codex provider and model unchanged; the start command selects succ.')
+    if (apexShell) notes.push('Apex uses Codex’s local shell instead of Lark apply_patch. With paid PII redaction enabled, leave “Only use ZDR routes” on. Tested with Codex 0.171.0.')
   } else if (client.id === 'opencode') {
     const configText = readText(paths.config)
-    const merged = mergeOpencodeConfig(configText, opencodeProvider(models, origin))
+    const merged = mergeOpencodeConfig(configText, opencodeProvider(models, origin, costs))
     files.push({ path: paths.config, content: merged.text, secret: false, what: `provider "succ" · ${models.length} models`, expected: configText })
     if (merged.removed.length) notes.push(`Removes models no longer available: ${merged.removed.join(', ')}.`)
     if (key) {
       const authText = readText(paths.auth)
       files.push({ path: paths.auth, content: mergeOpencodeAuth(authText, key), secret: true, dir: paths.authDir, what: 'credential "succ" · key', expected: authText })
     } else {
-      notes.push('No key saved. In OpenCode run /connect, choose Other, enter succ, then paste your key.')
+      notes.push('No key saved. In OpenCode run /connect, select succ, then enter your key at the private prompt.')
     }
     if (env.OPENCODE_CONFIG_CONTENT || env.OPENCODE_CONFIG_DIR) notes.push('Another OpenCode config layer is active (OPENCODE_CONFIG_CONTENT or OPENCODE_CONFIG_DIR) and may override this file.')
     start = `opencode --model succ/${choice.defaultId}`
   } else if (client.id === 'pi') {
     const modelsText = readText(paths.models)
-    const merged = mergePiModels(modelsText, piProvider(models, origin, key))
+    const merged = mergePiModels(modelsText, piProvider(models, origin, key, costs))
     files.push({ path: paths.models, content: merged.text, secret: true, what: `provider "succ" · ${models.length} models · key`, expected: modelsText })
     const auth = readText(paths.auth)
     if (auth && /"succ"\s*:/.test(auth)) notes.push('Pi auth.json also has a "succ" entry, which takes precedence. Remove it if it holds an old key.')
     start = `pi --provider succ --model ${choice.defaultId}`
   } else if (client.id === 'omp') {
     const modelsText = readText(paths.models)
-    const merged = mergeOmpModels(modelsText, ompProviderBlock(models, origin, key))
+    const merged = mergeOmpModels(modelsText, ompProviderBlock(models, origin, key, costs))
     files.push({ path: paths.models, content: merged.text, secret: true, what: `provider "succ" · ${models.length} models · key`, expected: modelsText })
     start = `omp --model succ/${choice.defaultId}`
   }
+  const labelsOnly = client.id === 'claude' || client.id === 'codex'
+  const unpriced = models.filter(model => !costs.has(model.id)).map(model => model.id)
+  if (unpriced.length < models.length) notes.push(labelsOnly
+    ? 'Model picker prices are informational only: upper-end public Standard rates in USD per million tokens at setup.'
+    : 'Local costs estimate the upper end of public Standard rates in USD per million tokens at setup.')
+  if (unpriced.length) notes.push(`No current price estimate for ${unpriced.join(', ')}.${labelsOnly ? '' : ' The client may show zero; that does not mean requests are free.'}`)
   return { files, notes, start }
 }
 
-function claudeDesktopSteps(origin) {
+function claudeDesktopSteps(origin, models, costs) {
   return [
     'Open Help → Troubleshooting → Enable Developer Mode, then Developer → Configure Third-Party Inference.',
     `Connection: Gateway · base URL ${origin} (no /v1) · paste your key into Gateway API key · Static API key · Bearer.`,
-    'Leave the model list empty so the app discovers your models, then Apply Changes → Save & Restart.',
+    'Leave the model list empty so the app discovers your models.',
+    claudeDesktopPricing(models, costs),
+    'Apply Changes → Save & Restart.',
     'After restart, start in third-party mode and pick a succ model. Each surface (Chat, Cowork, Code) is separate.',
   ]
+}
+
+function claudeDesktopPricing(models, costs) {
+  const messages = models.filter(model => model.messages_available)
+  if (messages.some(model => model.claude_desktop_alias === undefined)) return 'Price estimates are incomplete: the public catalog did not provide complete Desktop alias metadata. Leave Show estimated cost off.'
+  const aliased = messages.filter(model => model.claude_desktop_alias !== null)
+  if (!aliased.length) return 'Price estimates are incomplete: the public catalog did not provide Desktop aliases for Messages. Leave Show estimated cost off.'
+  if (new Set(aliased.map(model => model.claude_desktop_alias)).size !== aliased.length) return 'Price estimates are incomplete: the public catalog lists duplicate Desktop aliases. Leave Show estimated cost off.'
+  const missing = aliased.filter(model => !costs.has(model.id)).map(model => model.claude_desktop_alias)
+  if (missing.length) return `Price estimates are incomplete for ${missing.join(', ')}. Leave Show estimated cost off to avoid default Anthropic estimates.`
+  const rows = aliased.map(model => {
+    const { input, output, cacheRead, cacheWrite } = costs.get(model.id)
+    return { name: model.claude_desktop_alias, inputPerMtok: input, outputPerMtok: output, cacheReadPerMtok: cacheRead, cacheWritePerMtok: cacheWrite }
+  })
+  return [
+    'Optional: under Connection → Model pricing, enter the exact names and rates below, then enable Show estimated cost. These are upper-end public Standard estimates in USD per million tokens at setup.',
+    JSON.stringify({ inferenceModelPricingEnabled: true, inferenceModelPricing: rows }, null, 2),
+  ].join('\n')
 }
 
 export async function runSetup(options) {
@@ -962,7 +1056,7 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
   const { c } = ui
   const show = file => (file.startsWith(home) ? `~${file.slice(home.length)}` : file).replaceAll('\\', '/')
   ui.line(`${c.magenta('◆')} ${c.bold('succ.ai setup')} ${c.gray(`v${VERSION}`)}`)
-  ui.line(c.gray('  Connects your coding tools to succ.ai. Reads model lists only: no prompt, no charge.'))
+  ui.line(c.gray('  Connects your coding tools to succ.ai. Reads catalogs only: no prompt, no charge.'))
   ui.line()
 
   const versions = await detect(env, home)
@@ -973,7 +1067,15 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
   }))
   const initial = CLIENTS.map((client, index) => (client.id !== 'claude-app' && versions[client.id] ? index : -1)).filter(index => index >= 0)
   const selectedIds = await ui.choose('Which tools should use succ.ai?', clientOptions, { multi: true, initial })
-  const selected = CLIENTS.filter(client => selectedIds.includes(client.id))
+  const skipped = []
+  const selected = CLIENTS.filter(client => {
+    if (!selectedIds.includes(client.id)) return false
+    if (client.id === 'opencode' && versions.opencode?.startsWith('1.')) {
+      skipped.push([client, 'OpenCode V2 is required. The OpenCode 1 configuration was not changed.'])
+      return false
+    }
+    return true
+  })
 
   let publicList = parseModelList(await getJSON(origin, '/api/models'))
   ui.line(`${c.green('✔')} Public catalog  ${c.gray(`${publicList.models.length} text models${publicList.revision ? ` · revision ${publicList.revision}` : ''}`)}`)
@@ -1009,7 +1111,6 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
   }
 
   const choices = {}
-  const skipped = []
   for (const client of selected) {
     if (client.id === 'claude-app') continue
     if (!key && client.id !== 'opencode') {
@@ -1038,12 +1139,14 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
   }
 
   const inherited = choices.codex ? await codexInstructions(env) : null
+  const desktopSelected = selected.some(client => client.id === 'claude-app')
+  const costs = Object.keys(choices).length || desktopSelected ? await fetchStandardCosts(origin, now) : new Map()
   const plans = []
   for (const client of selected) {
     if (!choices[client.id]) continue
     try {
       const paths = clientPaths(client.id, env, home)
-      plans.push({ client, paths, ...planClient(client, { models: choices[client.id].models, choice: choices[client.id], key, origin, paths, inherited, env }) })
+      plans.push({ client, paths, ...planClient(client, { models: choices[client.id].models, choice: choices[client.id], key, origin, paths, inherited, env, costs }) })
     } catch (error) {
       if (!(error instanceof SetupError)) throw error
       skipped.push([client, error.message])
@@ -1060,7 +1163,7 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
     for (const note of plan.notes) ui.line(`  ${''.padEnd(14)} ${c.gray(`· ${note}`)}`)
   }
   for (const [client, reason] of skipped) ui.line(`  ${client.name.padEnd(14)} ${c.yellow('skip')}   ${c.gray(reason)}`)
-  if (selected.some(client => client.id === 'claude-app')) ui.line(`  ${'Claude Desktop'.padEnd(14)} ${c.cyan('steps')}  ${c.gray('shown at the end; the app stores your key itself')}`)
+  if (desktopSelected) ui.line(`  ${'Claude Desktop'.padEnd(14)} ${c.cyan('steps')}  ${c.gray('shown at the end; the app stores your key itself')}`)
   ui.line(c.gray('  Unchanged: default models, other providers, logins, permissions, budgets and ZDR.'))
   ui.line(c.gray('  Updated files are backed up first. Files holding the key are readable only by you.'))
   ui.line()
@@ -1105,17 +1208,22 @@ async function setupFlow({ ui, origin = DEFAULT_ORIGIN, env = process.env, home 
   }
 
   const done = plans.filter(plan => !plan.failed)
-  if (done.length || selected.some(client => client.id === 'claude-app')) {
+  if (done.length || desktopSelected) {
     ui.line()
     ui.line(`${c.magenta('◆')} ${c.bold(dryRun ? 'Start commands after setup' : 'Start')}`)
     for (const plan of done) ui.line(`  ${plan.client.name.padEnd(14)} ${c.cyan(plan.start)}`)
-    if (selected.some(client => client.id === 'claude-app')) {
+    if (desktopSelected) {
       ui.line(`  ${'Claude Desktop'.padEnd(14)} ${c.gray('in the app:')}`)
-      claudeDesktopSteps(origin).forEach((step, index) => ui.line(`  ${''.padEnd(14)} ${c.gray(`${index + 1}. ${step}`)}`))
+      claudeDesktopSteps(origin, publicList.models, costs).forEach((step, index) => {
+        const [first, ...rest] = step.split('\n')
+        ui.line(`                 ${c.gray(`${index + 1}. ${first}`)}`)
+        for (const line of rest) ui.line(`                    ${line}`)
+      })
     }
   }
   ui.line()
   ui.line(c.gray('No prompt was sent. Requests you make in these tools use your succ.ai credit.'))
+  if (done.length || desktopSelected) ui.line(c.gray('For actual charges, see SUCC Usage: https://succ.ai/dashboard/usage'))
   return { written, plans, skipped, applied: !dryRun }
 }
 

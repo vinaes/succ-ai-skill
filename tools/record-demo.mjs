@@ -18,7 +18,7 @@ const out = new URL('../assets/demo.svg', import.meta.url)
 
 const server = await startMockServer()
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'succ-demo-'))
-put(path.join(home, '.config/opencode/opencode.json'), JSON.stringify({ model: 'anthropic/claude', provider: { other: { name: 'Other' } } }, null, 2))
+put(path.join(home, '.config/opencode/opencode.json'), JSON.stringify({ model: 'anthropic/claude', providers: { other: { name: 'Other' } } }, null, 2))
 put(path.join(home, '.codex/config.toml'), 'model = "gpt-5"\n')
 
 const started = Date.now()
@@ -40,7 +40,7 @@ const terminal = fakeTerminal([
 
 const ui = new Prompter({ input: terminal.input, output: terminal.output, color: true })
 ui.onPrompt = terminal.answer
-const versions = { claude: '2.1.319', codex: '0.154.0', opencode: '1.17.13', omp: '18.18.1', pi: null, 'claude-app': null }
+const versions = { claude: '2.1.319', codex: '0.154.0', opencode: '2.5.1', omp: '18.18.1', pi: null, 'claude-app': null }
 const fakeCheck = async (command, { timeoutMs } = {}) => {
   void timeoutMs
   await new Promise(resolve => setTimeout(resolve, 700))

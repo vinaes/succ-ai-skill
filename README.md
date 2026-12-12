@@ -15,7 +15,7 @@ Claude Code · Codex · OpenCode · Oh My Pi · Pi · Claude Desktop
 Setting up a third-party API in a coding agent usually means pasting a key into a chat, hand-editing JSON, YAML and TOML, and guessing context sizes. This skill does it differently:
 
 - 🔑 **Your key stays out of the chat.** You type it into a hidden prompt. It goes only into the tool's own config, readable only by you.
-- 🆓 **Setup costs nothing.** The script only reads model lists (`GET`). It never sends a prompt.
+- 🆓 **Setup costs nothing.** The script only reads model lists and public Standard prices (`GET`). It never sends a prompt.
 - 🧭 **Live models.** Context windows, output limits and reasoning efforts come from the live catalog, so there are no sample values like 32K/4K.
 - 🛟 **Safe edits.** You see the plan before anything is written. Every file is backed up first, writes are atomic, and the script refuses anything it can't merge safely.
 - 🧯 **An error playbook.** It tells your agent what 402, 409, 429 and 503 mean, and how to avoid paying twice after a timeout.
@@ -49,7 +49,7 @@ sequenceDiagram
     You->>Agent: "Connect Codex to succ.ai"
     Agent-->>You: run: node …/succ-setup.mjs setup
     You->>Setup: pick tools · type key (hidden)
-    Setup->>API: GET /api/models · GET /v1/models
+    Setup->>API: GET /api/models · GET /v1/models · GET /api/model-pricing?privacy=standard
     API-->>Setup: models, limits, efforts (free)
     Setup-->>You: plan: files, models, backups
     You->>Setup: confirm
@@ -63,12 +63,14 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude/succ.settings.json`, a launch profile that leaves your normal Claude Code alone (or optionally your `settings.json`) | that file | `claude --settings ~/.claude/succ.settings.json` |
 | Codex | `[model_providers.succ]` in `~/.codex/config.toml`, plus `~/.codex/succ-models.json` | `config.toml` | `codex -c model_provider=succ -c model_catalog_json=… --model <id>` |
-| OpenCode | `provider.succ` in `opencode.json` | OpenCode's `auth.json` | `opencode --model succ/<id>` |
+| OpenCode V2 | `providers.succ` in `opencode.json` | OpenCode's `auth.json` | `opencode --model succ/<id>` |
 | Oh My Pi | `providers.succ` in `~/.omp/agent/models.yml` | that file | `omp --model succ/<id>` |
 | Pi | `providers.succ` in `~/.pi/agent/models.json` | that file | `pi --provider succ --model <id>` |
 | Claude Desktop | nothing; it prints the four in-app steps | the app | n/a |
 
 Your default models, other providers, logins, permissions, budgets and the account's ZDR setting stay as they are.
+
+OpenCode setup targets the [V2 custom provider format](https://opencode.ai/docs/providers/#custom). It replaces an old succ block, keeps existing model costs and uses the live reasoning levels. If it detects OpenCode 1 or finds two conflicting succ definitions, it leaves the OpenCode files alone.
 
 ## Guarantees
 
@@ -99,7 +101,7 @@ node --test tests/*.test.mjs   # unit tests, full interactive flow, guarantees
 node tools/record-demo.mjs     # re-record assets/demo.svg against a local mock API
 ```
 
-The generated configs were checked against OpenCode 1.17.13, Oh My Pi 18.18.1 and Codex 0.154.0: each lists the succ models. That check loaded the configs but sent no prompt, so inference, streaming and tool calls are not covered.
+The generated configs were checked against Oh My Pi 18.18.1 and Codex 0.154.0: each lists the succ models. That check loaded the configs but sent no prompt, so inference, streaming and tool calls are not covered.
 
 ## License
 

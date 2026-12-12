@@ -45,10 +45,12 @@ test('eligibility needs the protocol flag in both catalogs and agreeing metadata
 test('client builders follow live efforts', () => {
   const lite = byId('succ-cyber-lite')
   const surge = byId('succ-surge')
-  const open = opencodeProvider([surge], ORIGIN)
-  assert.equal(open.options.baseURL, 'https://api.succ.ai/v1')
-  assert.deepEqual(open.models['succ-surge'].variants.max, { reasoningEffort: 'max' })
-  assert.deepEqual(open.models['succ-surge'].variants.none, { disabled: true })
+  const open = opencodeProvider([surge, lite], ORIGIN)
+  assert.equal(open.package, '@opencode/ai/providers/openai-compatible')
+  assert.equal(open.settings.baseURL, 'https://api.succ.ai/v1')
+  assert.deepEqual(open.models[surge.id].capabilities.reasoning, { supported: true, effort: surge.reasoning_efforts })
+  assert.deepEqual(open.models[lite.id].capabilities, { input: ['text', 'image'], output: ['text'], tools: true, reasoning: { supported: true, toggle: true } })
+  assert.deepEqual(open.models[lite.id].body, { parallel_tool_calls: false })
   const pi = piProvider([lite], ORIGIN, KEY)
   assert.equal(pi.apiKey, KEY)
   assert.equal(pi.models[0].thinkingLevelMap.off, 'none')
@@ -64,6 +66,22 @@ test('client builders follow live efforts', () => {
   assert.deepEqual(bundledInstructions(JSON.stringify({ models: [{ slug: 'a' }, { slug: 'b', base_instructions: 'native' }] })), { base_instructions: 'native' })
 })
 
+test('OpenCode refreshes V2 capabilities without discarding custom variants, pricing or request budgets', () => {
+  const model = { ...byId('succ-surge'), reasoning_efforts: ['none', 'high'], parallel_tool_calls: true }
+  const provider = opencodeProvider([model], ORIGIN)
+  const cost = { input: 1, output: 4 }
+  const variants = [{ id: 'short', body: { max_tokens: 100 } }]
+  const previous = { cost, variants, body: { max_tokens: 200, parallel_tool_calls: false }, capabilities: { reasoning: { supported: false } } }
+  const config = { providers: { succ: { models: { [model.id]: previous } } } }
+  const { text } = mergeOpencodeConfig(JSON.stringify(config), provider)
+  const row = JSON.parse(text).providers.succ.models[model.id]
+  assert.deepEqual(row.capabilities.reasoning, { supported: true, toggle: true, effort: ['high'] })
+  assert.deepEqual(row.body, { max_tokens: 200, parallel_tool_calls: true })
+  assert.deepEqual(row.variants, variants)
+  assert.deepEqual(row.cost, cost)
+  assert.throws(() => mergeOpencodeConfig('{"provider":{"succ":{}},"providers":{"succ":{}}}', provider), SetupError)
+})
+
 test('OpenCode merge keeps other providers and defaults, refuses comments', () => {
   const existing = JSON.stringify({ model: 'anthropic/x', small_model: 'y', provider: { other: { name: 'Other' }, succ: { options: { headers: { a: '1' } }, models: { 'succ-old': {}, 'succ-surge': { options: { custom: true } } } } } })
   const { text, removed } = mergeOpencodeConfig(existing, opencodeProvider([byId('succ-surge')], ORIGIN))
@@ -71,8 +89,9 @@ test('OpenCode merge keeps other providers and defaults, refuses comments', () =
   assert.equal(config.model, 'anthropic/x')
   assert.equal(config.small_model, 'y')
   assert.deepEqual(config.provider.other, { name: 'Other' })
-  assert.deepEqual(config.provider.succ.options, { headers: { a: '1' }, baseURL: 'https://api.succ.ai/v1' })
-  assert.equal(config.provider.succ.models['succ-surge'].options.custom, true)
+  assert.equal(config.provider.succ, undefined)
+  assert.deepEqual(config.providers.succ.settings, { headers: { a: '1' }, baseURL: 'https://api.succ.ai/v1' })
+  assert.equal(config.providers.succ.models['succ-surge'].body.custom, true)
   assert.deepEqual(removed, ['succ-old'])
   assert.throws(() => mergeOpencodeConfig('{ // comment\n}', opencodeProvider([], ORIGIN)), SetupError)
   assert.equal(JSON.parse(mergeOpencodeConfig(null, opencodeProvider([], ORIGIN)).text).$schema, 'https://opencode.ai/config.json')

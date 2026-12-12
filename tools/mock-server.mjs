@@ -19,6 +19,10 @@ export async function startMockServer({ fixture = new URL('../tests/fixtures/pub
     }
     if (request.method !== 'GET') return send(405, { error: { code: 'method_not_allowed' } })
     if (request.url === '/api/models') return send(200, publicList)
+    if (request.url === '/api/model-pricing?privacy=standard') return send(200, {
+      available: true, privacy_mode: 'standard',
+      models: [{ id: 'succ-cyber', input_max: '1', output_max: '4', cached_max: '0.25', cache_write_max: '0.5', expires_at: '2099-01-01T00:00:00Z' }],
+    })
     if (request.url === '/v1/models') {
       if (auth !== `Bearer ${TEST_KEY}`) return send(401, { error: { code: 'invalid_api_key', type: 'authentication_error', message: 'Invalid API key.' } })
       return send(200, ownList)
