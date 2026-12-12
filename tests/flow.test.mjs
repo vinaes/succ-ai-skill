@@ -59,7 +59,7 @@ test('full interactive setup writes approved files only and never leaks the key'
     assert.ok(server.requests.length >= 3)
     for (const request of server.requests) {
       assert.equal(request.method, 'GET')
-      assert.ok(['/api/models', '/v1/models'].includes(request.path), request.path)
+      assert.ok(['/api/models', '/v1/models', '/api/model-pricing?privacy=standard'].includes(request.path), request.path)
       assert.equal(request.authorized, request.path === '/v1/models')
     }
 
@@ -84,6 +84,7 @@ test('full interactive setup writes approved files only and never leaks the key'
     assert.deepEqual(opencode.providers.other, { name: 'Other' })
     assert.equal(opencode.providers.succ.settings.baseURL, `${server.origin}/v1`)
     assert.ok(!('succ-apex' in opencode.providers.succ.models))
+    assert.deepEqual(opencode.providers.succ.models['succ-cyber'].cost, { input: 1, output: 4, cache: { read: 0.25, write: 0.5 } })
     assert.ok(!read(path.join(home, '.config/opencode/opencode.json')).includes(TEST_KEY))
     assert.deepEqual(JSON.parse(read(path.join(home, '.local/share/opencode/auth.json'))).succ, { type: 'api', key: TEST_KEY })
 

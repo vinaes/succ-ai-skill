@@ -24,7 +24,7 @@ They run it in their own terminal: PowerShell or Windows Terminal on Windows, an
 1. Detects the installed tools.
 2. Reads the public catalog, then checks the key with a free `GET /v1/models`.
 3. Lets the user pick models for each tool. Every eligible model is preselected.
-4. Shows a plan of every file it will create or update.
+4. Reads public Standard-mode prices for display estimates and shows a plan of every file it will create or update. Missing rates stay unknown even if a client shows `$0` or `free`.
 5. Writes only after the user confirms, backing up each changed file first. Files that hold the key are readable only by their owner.
 6. Optionally runs read-only checks that list the configured models.
 
@@ -36,6 +36,8 @@ They run it in their own terminal: PowerShell or Windows Terminal on Windows, an
 | Oh My Pi | `providers.succ` in `~/.omp/agent/models.yml` | that file | `omp --model succ/<id>` |
 | Pi | `providers.succ` in `~/.pi/agent/models.json` | that file | `pi --provider succ --model <id>` |
 | Claude Desktop | nothing; prints the in-app steps | the app's own field | n/a |
+
+When Apex (`succ-apex`) is selected for Codex, use the printed launch command with Codex 0.171.0. It uses the local shell instead of Lark `apply_patch` and disables tool search, subagents and goals for that session. To use paid PII redaction on Apex, enable it in Dashboard → Security and leave **Only use ZDR routes** on.
 
 The script honors `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `OPENCODE_CONFIG` and `PI_CODING_AGENT_DIR`.
 
@@ -61,6 +63,7 @@ Follow the tool's section of https://succ.ai/agent-setup.md and these rules.
   - Never use `curl -H "Authorization: Bearer $KEY"`, because the key shows up in the process list.
 - **Base URLs.** Chat and Responses use `https://api.succ.ai/v1`. Anthropic SDKs and Claude tools use `https://api.succ.ai`, without `/v1`.
 - **Eligible models.** Add the models whose protocol flag is true in both the public and the key catalog, with matching metadata. Use the live `context_window` and `max_output_tokens`. Never copy sample values such as 32768/4096.
+- **Prices.** Follow the [client-specific mappings](https://succ.ai/agent-setup.md#client-price-estimates) from public rates by exact model ID. The native estimates or price labels are not actual charges. Use [SUCC Usage](https://succ.ai/dashboard/usage) to check a charge. Claude Code's `/usage` rate override is managed-only; don't put it in ordinary user or project settings.
 - **Reasoning efforts.**
   - Expose only the live `reasoning_efforts` the tool can represent. An empty list means sending no effort field at all.
   - In Messages, `none` means `thinking:{type:"disabled"}`, never `output_config.effort:"none"`.
@@ -74,6 +77,7 @@ Follow the tool's section of https://succ.ai/agent-setup.md and these rules.
 2. Set the inference provider to **Gateway** and the base URL to `https://api.succ.ai`, without `/v1`.
 3. The user types their key into **Gateway API key**, with credential kind **Static API key** and auth scheme **Bearer**.
 4. Leave the model list empty so the app discovers it, then choose **Apply Changes → Save & Restart** and start in third-party mode.
+5. For optional **Usage** estimates, follow the installer output or [Claude App guide](https://succ.ai/agent-setup.md#claude-app). Apply exact discovered-alias prices in **Connection → Model pricing** before turning on **Show estimated cost**; leave the switch alone if any usable discovered alias has no current rate. Never replace the discovery list or manage policy on the user's device.
 
 Chat, Cowork and Code are separate surfaces: one working proves nothing about the others. Don't write Claude Code settings for Desktop. On a managed device, don't bypass its policy.
 

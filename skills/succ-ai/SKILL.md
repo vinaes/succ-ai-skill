@@ -48,7 +48,7 @@ These apply to every task below.
   - Public: `GET https://api.succ.ai/api/models`, no key.
   - Allowed for a key: `GET https://api.succ.ai/v1/models`, needs the key.
   - Names and descriptions: `GET https://succ.ai/api/public-catalog`. This one is served by succ.ai, not api.succ.ai.
-  - Prices: `GET https://api.succ.ai/api/model-pricing`.
+  - Prices: `GET https://api.succ.ai/api/model-pricing?privacy=standard` for setup estimates. Actual charges: https://succ.ai/dashboard/usage.
 - **Not available on any model:** audio or video input, PDF or binary uploads, provider-hosted tools (web search, code execution, computer use), stored Responses conversations and explicit cache-creation endpoints. The size limit is 32 MiB per JSON body, and compressed bodies are rejected.
 - **Account pages:**
   - API keys: https://succ.ai/dashboard/keys

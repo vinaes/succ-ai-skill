@@ -15,7 +15,7 @@ Claude Code · Codex · OpenCode · Oh My Pi · Pi · Claude Desktop
 Setting up a third-party API in a coding agent usually means pasting a key into a chat, hand-editing JSON, YAML and TOML, and guessing context sizes. This skill does it differently:
 
 - 🔑 **Your key stays out of the chat.** You type it into a hidden prompt. It goes only into the tool's own config, readable only by you.
-- 🆓 **Setup costs nothing.** The script only reads model lists (`GET`). It never sends a prompt.
+- 🆓 **Setup costs nothing.** The script only reads model lists and public Standard prices (`GET`). It never sends a prompt.
 - 🧭 **Live models.** Context windows, output limits and reasoning efforts come from the live catalog, so there are no sample values like 32K/4K.
 - 🛟 **Safe edits.** You see the plan before anything is written. Every file is backed up first, writes are atomic, and the script refuses anything it can't merge safely.
 - 🧯 **An error playbook.** It tells your agent what 402, 409, 429 and 503 mean, and how to avoid paying twice after a timeout.
@@ -49,7 +49,7 @@ sequenceDiagram
     You->>Agent: "Connect Codex to succ.ai"
     Agent-->>You: run: node …/succ-setup.mjs setup
     You->>Setup: pick tools · type key (hidden)
-    Setup->>API: GET /api/models · GET /v1/models
+    Setup->>API: GET /api/models · GET /v1/models · GET /api/model-pricing?privacy=standard
     API-->>Setup: models, limits, efforts (free)
     Setup-->>You: plan: files, models, backups
     You->>Setup: confirm
