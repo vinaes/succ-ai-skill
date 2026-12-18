@@ -34,7 +34,9 @@ test('catalog parsing keeps valid rows and reports broken ones', () => {
 
 test('eligibility needs the protocol flag in both catalogs and agreeing metadata', () => {
   const pub = models
-  assert.ok(!eligibleModels(pub, null, 'chat').eligible.some(model => model.id === 'succ-zero'), 'unavailable model excluded')
+  const { eligible, excluded } = eligibleModels(pub, null, 'chat')
+  assert.ok(eligible.some(model => model.id === 'succ-zero'))
+  assert.ok(excluded.some(model => model.id === 'succ-kimi-3.1-pro-uncensored'))
   const own = pub.filter(model => model.id !== 'succ-apex').map(model => (model.id === 'succ-cyber' ? { ...model, context_window: 1 } : model))
   const result = eligibleModels(pub, own, 'messages')
   assert.ok(!result.eligible.some(model => model.id === 'succ-apex'))
@@ -55,7 +57,7 @@ test('client builders follow live efforts', () => {
   assert.equal(pi.apiKey, KEY)
   assert.equal(pi.models[0].thinkingLevelMap.off, 'none')
   assert.equal(pi.models[0].thinkingLevelMap.high, null)
-  const omp = ompProviderBlock([lite, byId('succ-gemma-cyber')], ORIGIN, KEY).join('\n')
+  const omp = ompProviderBlock([lite, byId('succ-glm-5.3-abliterated')], ORIGIN, KEY).join('\n')
   assert.match(omp, /effortMap: \{minimal: none\}/)
   assert.match(omp, /apiKey: "sk-unit-key"/)
   const launch = claudeLaunchSettings([byId('succ-apex'), lite], 'succ-apex', ORIGIN, KEY)
