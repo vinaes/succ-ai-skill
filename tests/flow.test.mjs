@@ -210,7 +210,8 @@ test('setup refuses to run without an interactive terminal; models works for age
     assert.equal(json, 0)
     const listed = JSON.parse(out)
     assert.ok(listed.models.length > 0 && listed.models.every(model => model.protocols.includes('messages')))
-    assert.ok(!listed.models.some(model => model.id === 'succ-zero'))
+    assert.equal(listed.models.find(model => model.id === 'succ-zero').name, 'Kimi K3.1 Pro Abliterated')
+    assert.ok(!listed.models.some(model => model.id === 'succ-kimi-3.1-pro-uncensored'))
   } finally {
     await server.close()
   }

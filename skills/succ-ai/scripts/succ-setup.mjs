@@ -977,7 +977,7 @@ function planClient(client, { models, choice, key, origin, paths, inherited, env
     const apexShell = choice.defaultId === 'succ-apex' ? ' --disable deferred_tool_world_state --disable multi_agent --disable goals' : ''
     start = `codex ${codexOverrides(paths.catalog)} -c web_search=disabled${apexShell} --model ${choice.defaultId}`
     notes.push('Default Codex provider and model unchanged; the start command selects succ.')
-    if (apexShell) notes.push('Apex uses Codex’s local shell instead of Lark apply_patch. With paid PII redaction enabled, leave “Only use ZDR routes” on. Tested with Codex 0.171.0.')
+    if (apexShell) notes.push('succ-apex uses Codex’s local shell instead of Lark apply_patch. With paid PII redaction enabled, leave “Only use ZDR routes” on. Tested with Codex 0.171.0.')
   } else if (client.id === 'opencode') {
     const configText = readText(paths.config)
     const merged = mergeOpencodeConfig(configText, opencodeProvider(models, origin, costs))

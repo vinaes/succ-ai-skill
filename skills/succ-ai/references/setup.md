@@ -37,7 +37,7 @@ They run it in their own terminal: PowerShell or Windows Terminal on Windows, an
 | Pi | `providers.succ` in `~/.pi/agent/models.json` | that file | `pi --provider succ --model <id>` |
 | Claude Desktop | nothing; prints the in-app steps | the app's own field | n/a |
 
-When Apex (`succ-apex`) is selected for Codex, use the printed launch command with Codex 0.171.0. It uses the local shell instead of Lark `apply_patch` and disables tool search, subagents and goals for that session. To use paid PII redaction on Apex, enable it in Dashboard → Security and leave **Only use ZDR routes** on.
+When model ID `succ-apex` is selected for Codex, use the printed launch command with Codex 0.171.0. It uses the local shell instead of Lark `apply_patch` and disables tool search, subagents and goals for that session. To use paid PII redaction with this model, enable it in Dashboard → Security and leave **Only use ZDR routes** on.
 
 The script honors `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `OPENCODE_CONFIG` and `PI_CODING_AGENT_DIR`.
 
